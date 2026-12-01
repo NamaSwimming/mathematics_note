@@ -168,8 +168,37 @@
   \end{proof}
 \end{tleftbar}
 
-アルキメデスの原理と同値な命題はいくつもある．
-たとえば
+逆に，「有理数の稠密性」は「アルキメデスの原理」から導かれることも確認しよう．
+
+\begin{tleftbar}
+  \begin{proof}
+    $a,b \in \mathbb{R}$，$a < b$とし，$a < r < b$を満たす有理数$r \in \mathbb{Q}$が存在することを示す．
+    $b - a > 0$であるから，\thref{アルキメデスの原理}より，ある$n \in \mathbb{N}$が存在して
+    \[
+      n(b-a) > 1
+    \]
+    が成り立つ．このとき，
+    \[
+      na + 1 < na + n(b-a) = nb
+    \]
+    である．ここで，
+    \[
+      na < m \leqq na + 1
+    \]
+    を満たす整数$m$をとる（$na$以下の最大の整数に$1$を加えたものをとればよい）．このとき，
+    \[
+      na < m \leqq na + 1 < nb
+    \]
+    が成り立つから，各辺を$n > 0$で割って
+    \[
+      a < \frac{m}{n} < b
+    \]
+    を得る．そこで$r \coloneqq m/n$とおけば，$r$は有理数であり，$a < r < b$を満たす．これが証明すべきことであった．
+  \end{proof}
+\end{tleftbar}
+
+アルキメデスの原理と同値な命題はほかにもいくつかある．
+たとえば，
 \[
   \lim_{n \to \infty} \frac{1}{n} = 0
 \]
@@ -177,4 +206,85 @@
 \[
   \lim_{n \to \infty} n = +\infty
 \]
-などもアルキメデスの原理と同値である．
+もアルキメデスの原理と同値である．このことを確かめよう．
+
+\begin{prop}{アルキメデスの原理と極限の同値性}{アルキメデスの原理と極限の同値性}
+  \begin{enumerate}[label=(\roman*),leftmargin=3.2em]
+    \item $\lim_{n \to \infty} 1/n = 0$であることは，アルキメデスの原理と同値である．
+    \item $\lim_{n \to \infty} n = +\infty$であることは，アルキメデスの原理と同値である．
+  \end{enumerate}
+\end{prop}
+
+\begin{tleftbar}
+  \begin{proof}
+    (i)を示す．$\abs{1/n - 0} = 1/n$であり，$n \geqq n_0$ならば$1/n \leqq 1/n_0$であるから，
+    \begin{align*}
+      \lim_{n \to \infty} \frac{1}{n} = 0
+      & \quad\lequiv\quad
+      \lall{\varepsilon > 0} \lsep \lex{n_0 \in \mathbb{N}} \lsep \lall{n \in \mathbb{N}} \lst
+      \Bigl[ n \geqq n_0 \limp \frac{1}{n} < \varepsilon \Bigr] \\
+      & \quad\lequiv\quad
+      \lall{\varepsilon > 0} \lsep \lex{n_0 \in \mathbb{N}} \lst \frac{1}{n_0} < \varepsilon \\
+      & \quad\lequiv\quad
+      \lall{\varepsilon > 0} \lsep \lex{n_0 \in \mathbb{N}} \lst n_0 \varepsilon > 1
+    \end{align*}
+    である．最後の条件は，アルキメデスの原理において$a = \varepsilon$，$b = 1$とした場合にあたる．
+    逆に，最後の条件が成り立つとき，任意の$a > 0$，$b > 0$に対して$\varepsilon \coloneqq a/b$とおけば，$n_0 a/b > 1$すなわち$n_0 a > b$を満たす$n_0 \in \mathbb{N}$が存在する．
+    よって，最後の条件は
+    \[
+      \lall{a > 0} \lsep \lall{b > 0} \lsep \lex{n \in \mathbb{N}} \lst na > b
+    \]
+    と同値であり，これはアルキメデスの原理にほかならない．
+
+    次に(ii)を示す．$n \geqq n_0$かつ$n_0 > M$ならば$n > M$であるから，
+    \begin{align*}
+      \lim_{n \to \infty} n = +\infty
+      & \quad\lequiv\quad
+      \lall{M \in \mathbb{R}} \lsep \lex{n_0 \in \mathbb{N}} \lsep \lall{n \in \mathbb{N}} \lst
+      \bigl[ n \geqq n_0 \limp n > M \bigr] \\
+      & \quad\lequiv\quad
+      \lall{M \in \mathbb{R}} \lsep \lex{n_0 \in \mathbb{N}} \lst n_0 > M
+    \end{align*}
+    である．最後の条件は$\mathbb{N}$が上に有界でないことを意味しており，\thref{アルキメデスの原理}により，これはアルキメデスの原理と同値である．これが証明すべきことであった．
+  \end{proof}
+\end{tleftbar}
+
+\phantomsection
+\subsection{区間縮小法}
+
+\begin{theorem}{区間縮小法}{区間縮小法}
+  各$n \in \mathbb{N}$に対して$a_n \leqq b_n$とし，空でない有界閉区間\footnote{閉区間という仮定は本質的である．たとえば，開区間の列$I_n \coloneqq (0,1/n)$は単調減少で，その長さも$0$に収束するが，$\bigcap_{n=1}^{\infty} I_n = \varnothing$である．}の列$I_n \coloneqq [a_n,b_n]$が単調減少\footnote{数列の単調減少を$a_{n+1} \leqq a_n$で表すように，集合の列では包含関係を順序とみて，すべての$n \in \mathbb{N}$に対して$I_{n+1} \subset I_n$が成り立つことを単調減少という．}，すなわち
+  \[
+    I_1 \supset I_2 \supset \cdots \supset I_n \supset \cdots
+  \]
+  であるとする．このとき，
+  \[
+    \bigcap_{n=1}^{\infty} I_n \ne \varnothing
+  \]
+  である．とくに，$\lim_{n \to \infty} (b_n - a_n) = 0$ならば，$\bigcap_{n=1}^{\infty} I_n$はちょうど$1$点からなる．
+  これを\emph{区間縮小法}\index{くかんしゅくしょうほう@区間縮小法}という．
+\end{theorem}
+
+\begin{tleftbar}
+  \begin{proof}
+    $(I_n)_{n \in \mathbb{N}}$が単調減少であることから，$(a_n)_{n \in \mathbb{N}}$は単調増加であり，$(b_n)_{n \in \mathbb{N}}$は単調減少である．
+    また，任意の$n \in \mathbb{N}$に対して$I_n \subset I_1$であるから，$a_1 \leqq a_n \leqq b_n \leqq b_1$が成り立つ．
+    よって，$(a_n)_{n \in \mathbb{N}}$は上に有界であり，$(b_n)_{n \in \mathbb{N}}$は下に有界である．
+    したがって，\thref{単調収束定理}により，$(a_n)_{n \in \mathbb{N}}$はある実数$\alpha$に収束し，$(b_n)_{n \in \mathbb{N}}$はある実数$\beta$に収束する．
+
+    単調性と\thref{極限の不等式}により，任意の$n \in \mathbb{N}$に対して
+    \[
+      a_n \leqq \alpha \leqq \beta \leqq b_n
+    \]
+    が成り立つから，$[\alpha,\beta]$はすべての$I_n$に含まれる．
+    逆に，$x$がすべての$I_n$に属するならば，任意の$n \in \mathbb{N}$に対して$a_n \leqq x \leqq b_n$である．
+    ここで$n \to \infty$とすると，\thref{極限の不等式}により$\alpha \leqq x \leqq \beta$を得る．
+    したがって，
+    \[
+      \bigcap_{n=1}^{\infty} I_n = [\alpha,\beta] \ne \varnothing
+    \]
+    である．
+
+    また，$\lim_{n \to \infty} (b_n - a_n) = 0$ならば，\thref{極限の四則演算}より$\beta - \alpha = 0$すなわち$\alpha = \beta$であるから，$\bigcap_{n=1}^{\infty} I_n = \{\alpha\}$はちょうど$1$点からなる．これが証明すべきことであった．
+  \end{proof}
+\end{tleftbar}
