@@ -1,0 +1,702 @@
+% mathnote_cover_analysis.sty
+% 「解析学（Analysis）」専用の表紙・裏表紙デザイン（Limit：割線が接線へ収束する図）
+%
+% 使い方（メインの .tex ファイル）:
+%   \documentclass{mathnote}
+%   \usepackage{mathnote}                  % 共通スタイル（全ノートで共有）
+%   \usepackage{mathnote_cover_analysis}   % ← このファイル（解析学のみ）
+%
+% このファイルの役割:
+%   mathnote.sty の \tituloum と \MathNoteBackCover を，同じ書式のまま
+%   解析学用のデザインに差し替える．本文側の記述は変更不要：
+%     \tituloum{タイトル}{著者}{シリーズ名}{サブタイトル}{日付}
+%     \MathNoteBackCover{タイトル}{版表記}      （* 付きも従来どおり）
+%
+%   ・読み込まなければ mathnote.sty の既定の表紙がそのまま使われる．
+%   ・mathnote.sty との読み込み順はどちらが先でもよい
+%     （差し替えは \begin{document} の時点で行う）．
+%   ・mathnote.sty の色・フォント命令には依存しない（このファイル単体で完結）．
+%   ・線型代数用の mathnote_cover_linear.sty と同じ仕組み・同じ文字組みで，
+%     絵（§ 3・§ 4）だけが異なる．1 つの文書で両方を読み込むことは想定していない．
+%
+% デザインの考え方:
+%   表紙   … 微分．曲線 y = f(x) 上の点 P を通る割線が，h → 0 で接線（マゼンタ）へ
+%            収束していく．割線は接線に近づくにつれて白からマゼンタへ移り，点 Q も P へ寄っていく．
+%            従来の表紙にあった Δx・Δy の三角形は，割線のうちの 1 本に付けてある．
+%   裏表紙 … 積分．曲線の下の面積を，下方和（塗り）と上方和（輪郭）で挟む．
+%            マゼンタの小さな長方形は，1 区間ぶんの「上方和 − 下方和」である．
+%
+%   描画はすべて不透明色（透明度は不使用）．線の減衰は，各線分をその場所の
+%   背景色に向けて混色することで表現している（Lua で計算）．
+%   用紙幅に比例して全体が拡大・縮小されるので，A4 以外（B5 等）でも使える．
+
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{mathnote_cover_analysis}[2026/12/02 Analysis cover: Limit (front / back)]
+
+\RequirePackage{iftex}
+\RequireLuaTeX
+\RequirePackage{xcolor}
+\RequirePackage{tikz}
+\RequirePackage{luacode}
+
+\makeatletter
+
+% ==============================================================
+% § 1. 調整用パラメータ
+% ==============================================================
+
+% ---- 表紙の割線 ----
+%   \MathNoteAnalysisCoverSecants{本数}{最初の h}{公比}
+%   点 P から h, h r, h r^2, ... だけ右の点 Q を通る割線を描く．
+%   h の単位は A4 実寸の mm（単位は書かない）．公比 r は 0 < r < 1．
+%   Δx・Δy の三角形は 3 本目の割線に付く．
+\newcommand{\MathNoteAnalysisCoverSecants}[3]{%
+  \def\mnac@secN{#1}\def\mnac@secH{#2}\def\mnac@secR{#3}}
+\MathNoteAnalysisCoverSecants{8}{62}{0.6}
+
+% ---- フッターの文字 ----
+\providecommand{\MathNoteCoverFooterLeft} {NAMACHAN}
+\providecommand{\MathNoteCoverFooterRight}{TYPESET WITH}   % 直後に \LaTeX ロゴが付く
+
+% ---- 色 ----
+%   下の 4 色は Lua 側の混色計算でも使うため，rgb の 3 つ組で持つ．
+\newcommand{\mnac@rgbBlack}  {0.030,0.030,0.034}  % 地の黒（appleInk より深い）
+\newcommand{\mnac@rgbGlow}   {0.125,0.125,0.140}  % スポットライトの中心
+\newcommand{\mnac@rgbWhite}  {0.961,0.961,0.969}  % 線・タイトルの白（F5F5F7）
+\newcommand{\mnac@rgbMagenta}{0.894,0.000,0.498}  % 差し色（E4007F）
+\definecolor{mnacBlack}  {rgb}{\mnac@rgbBlack}
+\definecolor{mnacGlow}   {rgb}{\mnac@rgbGlow}
+\definecolor{mnacWhite}  {rgb}{\mnac@rgbWhite}
+\definecolor{mnacMagenta}{rgb}{\mnac@rgbMagenta}
+\definecolor{mnacSub}    {HTML}{C7C7CC}  % サブタイトル・日付・図中の記号
+\definecolor{mnacMuted}  {HTML}{8E8E93}  % ラベル・フッター・座標軸の名前
+\definecolor{mnacLine}   {HTML}{3A3A3C}  % フッター上の罫線
+\definecolor{mnacVerso}  {gray}{0.52}    % 表紙裏（白ページ）のシリーズ名
+
+% ---- 印刷用（CMYK 文書）の色 ----
+%   mathnote_cmyk.sty と併用したとき（＝ B5・CMYK 版）は，上の rgb 値を機械的に
+%   CMYK へ変換するのではなく，印刷向けに決めた次の値を使う（\mnac@fullpage で切り替え）．
+%   ・地の黒はリッチブラック（旧 B5 表紙の appleInkRich と同じ C60 M50 Y45 K100，
+%     インキ総量 255%）．rgb からの変換だと墨 1 色の K97% になり，ベタが浅く見える．
+%   ・スポットライトは同じ色相のまま墨と CMY を少し抜いた色．
+%   ・白は紙白（インキなし）．網点が乗らないので細い線・小さな文字の縁が鋭く出る．
+%   ・差し色はマゼンタ 1 色のベタ（E4007F は M100 の標準的な表示色）．
+%   ・灰色の文字・罫線は墨 1 色の網（版ずれで色がにじまない）．
+\newcommand{\mnac@cmykBlack}  {0.60,0.50,0.45,1.00}
+\newcommand{\mnac@cmykGlow}   {0.54,0.45,0.40,0.86}
+\newcommand{\mnac@cmykWhite}  {0,0,0,0}
+\newcommand{\mnac@cmykMagenta}{0,1,0,0}
+\newcommand{\mnac@usecmyk}{%
+  \let\mnac@rgbBlack\mnac@cmykBlack
+  \let\mnac@rgbGlow\mnac@cmykGlow
+  \let\mnac@rgbWhite\mnac@cmykWhite
+  \let\mnac@rgbMagenta\mnac@cmykMagenta
+  \definecolor{mnacBlack}  {cmyk}{\mnac@cmykBlack}%
+  \definecolor{mnacGlow}   {cmyk}{\mnac@cmykGlow}%
+  \definecolor{mnacWhite}  {cmyk}{\mnac@cmykWhite}%
+  \definecolor{mnacMagenta}{cmyk}{\mnac@cmykMagenta}%
+  \definecolor{mnacSub}    {cmyk}{0,0,0,0.22}% サブタイトル・日付
+  \definecolor{mnacMuted}  {cmyk}{0,0,0,0.45}% ラベル・フッター
+  \definecolor{mnacLine}   {cmyk}{0,0,0,0.78}% フッター上の罫線
+}
+
+% ==============================================================
+% § 2. 寸法とフォントの補助
+% ==============================================================
+%
+% 座標は「A4 実寸の mm」で書く（原点は用紙の左下）．
+%   \mnac@u      … 座標 1 単位の実際の長さ（＝用紙幅 / 210）
+%   \mnac@H      … 用紙の高さ（単位数．A4 なら 297）
+%   \mnac@s{長さ} … A4 実寸の長さを，実際の用紙に合わせて換算する
+
+\newdimen\mnac@u
+\newdimen\mnac@refw \mnac@refw=210mm
+\newbox\mnac@box
+\newcommand*{\mnac@s}[1]{\dimexpr(#1)*\paperwidth/\mnac@refw\relax}
+
+% \mnac@font{書体}{サイズ pt}{行送り pt}{字間}
+%   サイズと行送りは A4 実寸のポイント数で指定する（用紙に合わせて換算される）．
+%   行送りは本文の \linespread の影響を受けない．
+%   字間（LetterSpace）は fontspec があるときだけ効く．
+\newcommand*{\mnac@font}[4]{%
+  \def\baselinestretch{1}%
+  #1\fontsize{\mnac@s{#2pt}}{\mnac@s{#3pt}}\selectfont
+  \ifdefined\addfontfeature \addfontfeature{LetterSpace=#4}\fi
+}
+\newcommand*{\mnac@titlefont} {\mnac@font{\sffamily\bfseries}{46}{52}{-1.5}}
+\newcommand*{\mnac@subfont}   {\mnac@font{\sffamily\mdseries}{13.5}{19.5}{0}}
+\newcommand*{\mnac@labelfont} {\mnac@font{\sffamily\bfseries}{8}{10}{14}}
+\newcommand*{\mnac@tinyfont}  {\mnac@font{\sffamily\mdseries}{7}{9}{12}}
+\newcommand*{\mnac@authorfont}{\mnac@font{\sffamily\bfseries}{14}{17}{0}}
+\newcommand*{\mnac@datefont}  {\mnac@font{\sffamily\mdseries}{11}{13}{0}}
+\newcommand*{\mnac@backfont}  {\mnac@font{\sffamily\bfseries}{20}{25}{-0.5}}
+\newcommand*{\mnac@mathfont}  {\mnac@font{\normalfont}{12}{15}{0}}
+
+% 高さ・深さを固定する支柱（タイトルに g や y があっても罫線の位置が動かない）
+\newcommand*{\mnac@strut}[2]{\vrule width\z@ height\mnac@s{#1}depth\mnac@s{#2}\relax}
+
+% 表紙用の英語の日付（#5 に \today を書いたとき用．表紙の中でだけ有効）
+\newcommand{\mnac@today}{%
+  \number\year\space
+  \ifcase\month\or
+    January\or February\or March\or April\or May\or June\or
+    July\or August\or September\or October\or November\or December\fi
+  \space\number\day
+}
+
+\tikzset{mnac text/.style={inner sep=0pt, outer sep=0pt}}
+
+% \mnac@fullpage[準備]{TikZ の中身}
+%   用紙全面の絵を組み，「次に出力されるページ」の最前面に置く．
+%   版面（geometry）にも \pagecolor にも依存せず，1 回のコンパイルで位置が決まる．
+%   絵は用紙の外側 3mm まで塗ってある（縁に白い筋が出ない）．
+\newcommand{\mnac@fullpage}[2][]{%
+  \begingroup
+    % mathnote_cmyk.sty（B5 版）は全 tikzpicture に scale=\mnpt を自動で掛けるが，
+    % この絵は用紙幅から自前で換算済みなので，二重に縮まないよう抑止する．
+    % （mathnote.sty 側など，スイッチが無い場合は何もしない）
+    \csname mn@scalepicfalse\endcsname
+    \mnac@u=\dimexpr\paperwidth/210\relax
+    \pgfmathsetmacro\mnac@H{\paperheight/\mnac@u}%
+    \let\today\mnac@today
+    % 文書が CMYK（mathnote_cmyk.sty：\selectcolormodel{cmyk}）のときは，
+    % 印刷用の CMYK 配色（§1）に切り替え，Lua が直接書く線・点も CMYK で出す．
+    \colorlet{mnacProbe}{mnacBlack}%
+    \extractcolorspecs{mnacProbe}{\mnac@model}{\mnac@spec}%
+    \ifnum\directlua{tex.sprint("\mnac@model" == "cmyk" and 1 or 0)}=1
+      \mnac@usecmyk \directlua{mnac.cmyk = true}%
+    \else
+      \directlua{mnac.cmyk = false}%
+    \fi
+    #1% 絵を組む前の準備（タイトルの高さの計測など）
+    \global\setbox\mnac@box\hbox{%
+      \begin{tikzpicture}[x=\mnac@u, y=\mnac@u]
+        \path[use as bounding box] (0,0) rectangle (210,\mnac@H);
+        \clip (-3,-3) rectangle (213,\mnac@H+3);
+        \fill[mnacBlack] (-3,-3) rectangle (213,\mnac@H+3);
+        #2
+      \end{tikzpicture}}%
+  \endgroup
+  \AddToHookNext{shipout/foreground}{\put(0pt,-\paperheight){\copy\mnac@box}}%
+}
+
+% ==============================================================
+% § 3. 図の描画（Lua）
+% ==============================================================
+%
+% 曲線・割線・方眼などは PDF の描画命令として直接書き出す
+% （数千本の線分を TikZ に解釈させると遅いため）．
+%
+%   線の色 ＝ その場所の背景色（スポットライト込み）と，白またはマゼンタを，
+%            明るさの比で混ぜた色．
+%   明るさは点 P からの距離で決める．透明度を使わずに「消えていく線」を
+%   作るための計算である．
+%
+% 文字（x, y, Δx, Δy など）は TikZ の側で置く．そのための座標は，
+% Lua から \mnac@Px のようなマクロとして TeX に渡している．
+
+\begin{luacode*}
+mnac = mnac or {}
+
+local PT2BP = 72 / 72.27
+
+local function mix(a, b, t)
+  local c = {}
+  for i = 1, #a do c[i] = a[i] + (b[i] - a[i]) * t end
+  return c
+end
+
+-- 8 bit に量子化（同じ色が続く線分を 1 本のパスにまとめるため）
+local function q8(c)
+  local key, s = 0, {}
+  for i = 1, #c do
+    local v = c[i]
+    if v < 0 then v = 0 elseif v > 1 then v = 1 end
+    v = math.floor(v * 255 + 0.5)
+    key = key * 256 + v
+    s[i] = string.format("%.4f", v / 255)
+  end
+  return key, table.concat(s, " ")
+end
+
+-- 色の演算子（線 / 塗り）．色は 3 成分（RGB）または 4 成分（CMYK）で渡される．
+-- CMYK 文書では TeX 側が CMYK の 4 つ組を渡し，DeviceCMYK で書き出す．
+local function opS() return mnac.cmyk and " K" or " RG" end
+local function opF() return mnac.cmyk and " k" or " rg" end
+
+local function setmacro(name, value)
+  token.set_macro("mnac@" .. name, string.format("%.3f", value), "global")
+end
+
+-- 描画先．座標は「A4 実寸の mm」（原点は用紙の左下），線幅は A4 実寸の pt．
+local function canvas(o)
+  local C = {}
+  local ub = o.unit * PT2BP            -- 座標 1 単位（bp）
+  local sc = o.unit / 2.845275591      -- A4 に対する縮尺（線幅に掛ける）
+  local W, H = 210, o.H
+  local buf, n = {}, 0
+  local function put(s) n = n + 1; buf[n] = s end
+  local function xy(x, y) return string.format("%.2f %.2f", x * ub, y * ub) end
+  C.W, C.H = W, H
+
+  local black = o.black
+  local g = o.glow                     -- {cx, cy, 半径, 色の成分…}
+  local glowc = { g[4], g[5], g[6], g[7] }
+  -- TikZ の \shade[inner color, outer color] circle と同じ式（中心から縁へ線形）
+  function C.bg(x, y)
+    local d = math.sqrt((x - g[1]) ^ 2 + (y - g[2]) ^ 2) / g[3]
+    if d > 1 then d = 1 end
+    return mix(glowc, black, d)
+  end
+  -- 背景に色 base を明るさ i で乗せた色
+  function C.tone(x, y, base, i) return mix(C.bg(x, y), base, i) end
+
+  -- 折れ線．pt(t) が点を返し，inten(x, y) が明るさ（0.012 未満は描かない）を返す
+  function C.path(pt, t0, t1, steps, base, inten, width)
+    put(string.format("%.3f w", width * sc * PT2BP))
+    local cur, open = nil, false
+    local px, py = pt(t0)
+    for k = 1, steps do
+      local qx, qy = pt(t0 + (t1 - t0) * k / steps)
+      local mx, my = (px + qx) / 2, (py + qy) / 2
+      local key, str = nil, nil
+      if mx >= -3 and mx <= W + 3 and my >= -3 and my <= H + 3 then
+        local i = inten(mx, my)
+        if i >= 0.012 then key, str = q8(C.tone(mx, my, base, i)) end
+      end
+      if key ~= cur then
+        if open then put("S"); open = false end
+        if key then put(str .. opS()); put(xy(px, py) .. " m"); open = true end
+        cur = key
+      end
+      if key then put(xy(qx, qy) .. " l") end
+      px, py = qx, qy
+    end
+    if open then put("S") end
+  end
+
+  -- 線分（色は一定）．dash = {実線, 空き}（mm）を渡すと破線
+  function C.seg(x1, y1, x2, y2, c, width, dash)
+    local _, str = q8(c)
+    put(string.format("%.3f w", width * sc * PT2BP))
+    if dash then put(string.format("[%.2f %.2f] 0 d", dash[1] * ub, dash[2] * ub)) end
+    put(str .. opS())
+    put(xy(x1, y1) .. " m " .. xy(x2, y2) .. " l S")
+    if dash then put("[] 0 d") end
+  end
+
+  -- 多角形．fill = 塗りの色，stroke = 輪郭の色（どちらかは nil でよい）
+  function C.poly(pts, fill, stroke, width)
+    local s = xy(pts[1][1], pts[1][2]) .. " m"
+    for i = 2, #pts do s = s .. " " .. xy(pts[i][1], pts[i][2]) .. " l" end
+    if fill then
+      local _, str = q8(fill)
+      put(str .. opF()); put(s .. " h f")
+    end
+    if stroke then
+      local _, str = q8(stroke)
+      put(string.format("%.3f w", width * sc * PT2BP))
+      put(str .. opS()); put(s .. " h S")
+    end
+  end
+
+  function C.dot(x, y, r, c)
+    local _, str = q8(c)
+    local k = 0.5522847498 * r
+    put(str .. opF())
+    put(xy(x + r, y) .. " m")
+    put(xy(x + r, y + k) .. " " .. xy(x + k, y + r) .. " " .. xy(x, y + r) .. " c")
+    put(xy(x - k, y + r) .. " " .. xy(x - r, y + k) .. " " .. xy(x - r, y) .. " c")
+    put(xy(x - r, y - k) .. " " .. xy(x - k, y - r) .. " " .. xy(x, y - r) .. " c")
+    put(xy(x + k, y - r) .. " " .. xy(x + r, y - k) .. " " .. xy(x + r, y) .. " c")
+    put("f")
+  end
+
+  -- PDF の描画命令として，いまの位置（＝ TikZ の原点）に置く
+  function C.flush()
+    local lit = node.new("whatsit", "pdf_literal")
+    lit.mode = 0
+    lit.data = "q 0 J 1 j\n" .. table.concat(buf, "\n") .. "\nQ"
+    node.write(lit)
+  end
+  return C
+end
+
+-- 座標軸（矢じり付き）
+local function axes(C, ox, oy, xend, yend, c)
+  C.seg(ox, oy, xend, oy, c, 0.55)
+  C.seg(ox, oy, ox, yend, c, 0.55)
+  C.poly({ { xend + 3.4, oy }, { xend, oy + 1.15 }, { xend, oy - 1.15 } }, c)
+  C.poly({ { ox, yend + 3.4 }, { ox - 1.15, yend }, { ox + 1.15, yend } }, c)
+end
+
+-- --------------------------------------------------------------
+-- 表紙：割線 → 接線
+--   原点 (ox, oy)．曲線は Y = X^3 / K（X, Y は原点からの mm）．
+--   P は X = 100, Y = 37.5 の点（接線の傾き 1.125）．方眼は 12.5 刻みで P を通る．
+--   3 次にしてあるのは，割線どうしの角度の差を大きくして扇形を見やすくするため．
+-- --------------------------------------------------------------
+function mnac.front(o)
+  local C = canvas(o)
+  local W, H = C.W, C.H
+  local white, magenta = o.white, o.magenta
+  local ox, oy = o.ox, o.oy
+  local X0, Y0 = 100, 37.5
+  local K = X0 ^ 3 / Y0
+  local function f(X) return X ^ 3 / K end
+  local m0 = 3 * Y0 / X0
+  local Px, Py = ox + X0, oy + Y0
+
+  -- P からの距離による減衰（半径 R，指数 p）
+  local function rad(x, y, R, p)
+    local d = math.sqrt((x - Px) ^ 2 + (y - Py) ^ 2) / R
+    if d >= 1 then return 0 end
+    return (1 - d * d) ^ p
+  end
+
+  -- (1) 方眼（第 1 象限だけ．ごく薄く）
+  local step = 12.5
+  for i = 1, 24 do
+    local gx, gy = ox + i * step, oy + i * step
+    if gx <= W + 3 then
+      C.path(function(t) return gx, t end, oy, H + 3, 120, white,
+             function(x, y) return o.grid * rad(x, y, 150, 1.6) end, 0.25)
+    end
+    if gy <= H + 3 then
+      C.path(function(t) return t, gy end, ox, W + 3, 120, white,
+             function(x, y) return o.grid * rad(x, y, 150, 1.6) end, 0.25)
+    end
+  end
+
+  -- (2) 座標軸
+  local xend, yend = 186, H - 51
+  axes(C, ox, oy, xend, yend, C.tone(ox + 80, oy, white, 0.42))
+
+  -- (3) 割線（外側から．接線に近づくにつれて白からマゼンタへ移る）
+  local N, h0, r, hi = o.n, o.h, o.r, 2
+  if hi > N - 1 then hi = N - 1 end
+  local Q = {}
+  for k = 0, N - 1 do
+    local h = h0 * r ^ k
+    local m = (f(X0 + h) - Y0) / h
+    Q[k] = { ox + X0 + h, oy + f(X0 + h) }
+    local u = k / math.max(1, N - 1)
+    local base, peak, width = mix(white, magenta, 0.9 * u ^ 1.3), 0.30 + 0.16 * u, 0.4
+    if k == hi then base, peak, width = white, 0.62, 0.55 end
+    local Xa = X0 - Y0 / m              -- x 軸との交点
+    C.path(function(t) return ox + t, oy + Y0 + m * (t - X0) end, Xa, W + 3 - ox, 160, base,
+           function(x, y) return peak * (0.22 + 0.78 * rad(x, y, 165, 1.2)) end, width)
+  end
+
+  -- (4) Δx・Δy の三角形（破線）
+  local Qh = Q[hi]
+  local dc = C.tone(Qh[1], Py, white, 0.50)
+  C.seg(Px, Py, Qh[1], Py, dc, 0.45, { 1.5, 1.2 })
+  C.seg(Qh[1], Py, Qh[1], Qh[2], dc, 0.45, { 1.5, 1.2 })
+
+  -- (5) 曲線
+  local Xtop = ((H + 3 - oy) * K) ^ (1 / 3)
+  C.path(function(t) return ox + t, oy + f(t) end, 0, math.min(Xtop, W + 3 - ox), 260, white,
+         function(x, y) return 0.34 + 0.64 * rad(x, y, 190, 0.9) end, 1.05)
+
+  -- (6) 接線（マゼンタ）
+  C.path(function(t) return ox + t, oy + Y0 + m0 * (t - X0) end, X0 - Y0 / m0, W + 3 - ox, 160, magenta,
+         function(x, y) return 0.50 + 0.50 * rad(x, y, 175, 0.8) end, 1.15)
+
+  -- (7) 点 Q（P に寄っていく）と点 P
+  for k = 0, N - 1 do
+    local i = 0.55 + 0.40 * k / math.max(1, N - 1)
+    if k == hi then i = 0.95 end
+    C.dot(Q[k][1], Q[k][2], (k == hi) and 0.85 or 0.62, C.tone(Q[k][1], Q[k][2], white, i))
+  end
+  C.dot(Px, Py, 1.75, o.black)
+  C.dot(Px, Py, 1.15, white)
+
+  C.flush()
+  setmacro("Px", Px); setmacro("Py", Py)
+  setmacro("Qx", Qh[1]); setmacro("Qy", Qh[2])
+  setmacro("xend", xend); setmacro("yend", yend)
+end
+
+-- --------------------------------------------------------------
+-- 裏表紙：下方和と上方和
+--   原点 (ox, oy)．曲線は Y = X^2 / 150 + 10．区間 [a, b] を n 等分する．
+-- --------------------------------------------------------------
+function mnac.back(o)
+  local C = canvas(o)
+  local white, magenta = o.white, o.magenta
+  local ox, oy = o.ox, o.oy
+  local function f(X) return X * X / 150 + 10 end
+  local a, n, dx, hi = 18, 8, 12, 5
+  local b = a + n * dx
+  local cxm, cym = ox + (a + b) / 2, oy + f(b) / 2
+
+  local function rad(x, y, R, p)
+    local d = math.sqrt((x - cxm) ^ 2 + (y - cym) ^ 2) / R
+    if d >= 1 then return 0 end
+    return (1 - d * d) ^ p
+  end
+
+  -- (1) 下方和（塗り＋輪郭）と，上方和との差（輪郭）
+  for i = 0, n - 1 do
+    local x1, x2 = ox + a + i * dx, ox + a + (i + 1) * dx
+    local lo, up = oy + f(a + i * dx), oy + f(a + (i + 1) * dx)
+    local mx = (x1 + x2) / 2
+    C.poly({ { x1, oy }, { x2, oy }, { x2, lo }, { x1, lo } },
+           C.tone(mx, (oy + lo) / 2, white, 0.060 + 0.030 * i / (n - 1)),
+           C.tone(mx, lo, white, 0.34), 0.4)
+    if i == hi then
+      C.poly({ { x1, lo }, { x2, lo }, { x2, up }, { x1, up } },
+             C.tone(mx, (lo + up) / 2, magenta, 0.92), nil)
+    else
+      C.poly({ { x1, lo }, { x2, lo }, { x2, up }, { x1, up } },
+             nil, C.tone(mx, up, white, 0.20), 0.35)
+    end
+  end
+
+  -- (2) 座標軸
+  local xend, yend = ox + 126, oy + 112
+  axes(C, ox, oy, xend, yend, C.tone(ox + 60, oy, white, 0.42))
+
+  -- (3) 曲線
+  C.path(function(t) return ox + t, oy + f(t) end, 0, 124, 200, white,
+         function(x, y) return 0.40 + 0.58 * rad(x, y, 130, 0.9) end, 1.05)
+
+  C.flush()
+  setmacro("ax", ox + a); setmacro("bx", ox + b)
+  setmacro("oy", oy)
+  setmacro("xend", xend); setmacro("yend", yend)
+end
+\end{luacode*}
+
+% ==============================================================
+% § 4. 絵（表紙・裏表紙）
+% ==============================================================
+
+% ---- 表紙：割線が接線へ収束する ----
+%   x 軸の高さ \mnac@oy はタイトルの高さから決まる（§ 5 の \mnac@preparetitle）．
+%   y 軸は本文の左端（x = 24）にそろえてある．
+\newcommand{\mnac@frontart}{%
+  \shade[inner color=mnacGlow, outer color=mnacBlack] (128,\mnac@oy+66) circle[radius=168];
+  \directlua{mnac.front{
+    unit = \strip@pt\mnac@u, H = \mnac@H,
+    black = {\mnac@rgbBlack}, white = {\mnac@rgbWhite}, magenta = {\mnac@rgbMagenta},
+    glow = {128, \mnac@oy+66, 168, \mnac@rgbGlow},
+    ox = 24, oy = \mnac@oy,
+    n = \mnac@secN, h = \mnac@secH, r = \mnac@secR,
+    grid = 0.095
+  }}%
+  \node[mnac text, anchor=west, text=mnacMuted] at (\mnac@xend+5.6,\mnac@oy)
+    {\mnac@mathfont$x$};
+  \node[mnac text, anchor=south, text=mnacMuted] at (24,\mnac@yend+5.6)
+    {\mnac@mathfont$y$};
+  \node[mnac text, anchor=north, text=mnacSub] at ({(\mnac@Px+\mnac@Qx)/2},\mnac@Py-2.4)
+    {\mnac@mathfont$\Delta x$};
+  \node[mnac text, anchor=west, text=mnacSub] at (\mnac@Qx+2.6,{(\mnac@Py+\mnac@Qy)/2})
+    {\mnac@mathfont$\Delta y$};
+}
+
+% ---- 裏表紙：下方和と上方和 ----
+\newcommand{\mnac@backart}{%
+  \shade[inner color=mnacGlow, outer color=mnacBlack] (105,196) circle[radius=150];
+  \directlua{mnac.back{
+    unit = \strip@pt\mnac@u, H = \mnac@H,
+    black = {\mnac@rgbBlack}, white = {\mnac@rgbWhite}, magenta = {\mnac@rgbMagenta},
+    glow = {105, 196, 150, \mnac@rgbGlow},
+    ox = 42, oy = 142
+  }}%
+  \node[mnac text, anchor=west, text=mnacMuted] at (\mnac@xend+5.6,\mnac@oy)
+    {\mnac@mathfont$x$};
+  \node[mnac text, anchor=south, text=mnacMuted] at (42,\mnac@yend+5.6)
+    {\mnac@mathfont$y$};
+  \node[mnac text, anchor=base, text=mnacSub] at (\mnac@ax,\mnac@oy-6.6)
+    {\mnac@mathfont$a$};
+  \node[mnac text, anchor=base, text=mnacSub] at (\mnac@bx,\mnac@oy-6.6)
+    {\mnac@mathfont$b$};
+}
+
+% ==============================================================
+% § 5. 文字（表紙・裏表紙）
+% ==============================================================
+
+% シリーズ名（#1 が空なら MATHEMATICS NOTE）
+\newcommand{\mnac@series}[1]{%
+  \if\relax\detokenize{#1}\relax MATHEMATICS NOTE\else\MakeUppercase{#1}\fi}
+
+% 最下部のフッター（表紙・裏表紙で共通）
+\newcommand{\mnac@footer}{%
+  \fill[mnacLine] (24,27.0) rectangle (186,27.16);
+  \node[mnac text, anchor=base west, text=mnacMuted] at (24,20.6)
+    {\mnac@tinyfont\MathNoteCoverFooterLeft};
+  \node[mnac text, anchor=base east, text=mnacMuted] at (186,20.6)
+    {\mnac@tinyfont\MathNoteCoverFooterRight
+     \hspace{0.45em}{\mnac@font{\sffamily\mdseries}{7}{9}{0}\LaTeX}};
+}
+
+% ---- タイトルのかたまり（タイトル → 短い罫線 → サブタイトル） ----
+%   #1 タイトル  #2 サブタイトル（空なら罫線まで）
+%   基準線は最下行（サブタイトルがなければ罫線の下端）．
+\newbox\mnac@tbox
+\newcommand{\mnac@titleblock}[2]{%
+  \vbox{%
+    \hsize=\mnac@s{142mm}\relax
+    \parindent\z@ \parskip\z@skip \raggedright
+    \hyphenpenalty=\@M \exhyphenpenalty=\@M
+    {\mnac@titlefont\color{mnacWhite}%
+     \leftskip=-\mnac@s{0.9mm}\relax
+     \mnac@strut{11.5mm}{3.2mm}#1\mnac@strut{11.5mm}{3.2mm}\par}%
+    \nointerlineskip\vskip\mnac@s{10.78mm}\relax
+    \hbox{\color{mnacWhite}\vrule width\mnac@s{30mm}height\mnac@s{0.42mm}\relax}%
+    \if\relax\detokenize{#2}\relax\else
+      \nointerlineskip\vskip\mnac@s{9.8mm}\relax
+      {\mnac@subfont\color{mnacSub}\hsize=\mnac@s{112mm}\relax
+       \mnac@strut{4.8mm}{0mm}#2\par}%
+    \fi
+  }%
+}
+
+% タイトルのかたまりを先に組んで高さを測り，x 軸の高さを決める．
+%   \mnac@oy … x 軸の高さ（タイトル上端の 15.5 上）．
+%   1 行のタイトル＋ 2 行のサブタイトルで 128 になる．
+%   タイトルが 2 行，3 行と増えると，そのぶん図全体が上へ移る
+%   （曲線と割線は用紙の上端・右端で裁ち落とされる）．
+\newcommand{\mnac@preparetitle}[2]{%
+  \setbox\mnac@tbox\hbox{\mnac@titleblock{#1}{#2}}%
+  \@tempdima=\ht\mnac@tbox
+  \pgfmathsetmacro\mnac@oy{65.1 + \@tempdima/\mnac@u + 15.5}%
+}
+
+% ---- 表紙の文字 ----
+%   #1 タイトル  #2 著者  #3 シリーズ名  #4 サブタイトル  #5 日付
+%   タイトルのかたまり（\mnac@preparetitle で組んだもの）は下端を固定して
+%   上へ伸びる．タイトルが 2 行になっても，サブタイトルを省いても，
+%   著者欄との間隔は変わらない（従来の表紙と同じ挙動）．
+\newcommand{\mnac@fronttext}[5]{%
+  \node[mnac text, anchor=base west, text=mnacMuted] at (24,\mnac@H-33)
+    {\mnac@labelfont\mnac@series{#3}};
+  \node[mnac text, anchor=base west] at (24,65.1) {\box\mnac@tbox};
+  \node[mnac text, anchor=base west, text=mnacMuted] at (24,43.4)
+    {\mnac@labelfont WRITTEN BY};
+  \node[mnac text, anchor=base west, text=mnacWhite] at (24,36.2)
+    {\mnac@authorfont #2};
+  \if\relax\detokenize{#5}\relax\else
+    \node[mnac text, anchor=base east, text=mnacMuted] at (186,43.4)
+      {\mnac@labelfont UPDATED};
+    \node[mnac text, anchor=base east, text=mnacSub] at (186,36.2)
+      {\mnac@datefont #5};
+  \fi
+  \mnac@footer
+}
+
+% ---- 裏表紙の文字 ----
+%   #1 タイトル  #2 版表記
+\newcommand{\mnac@backtext}[2]{%
+  \fill[mnacWhite] (94,95.8) rectangle (116,96.22);
+  \node[mnac text, anchor=base, text=mnacWhite] at (105,82.6)
+    {\mnac@backfont #1};
+  \node[mnac text, anchor=base, text=mnacMuted] at (105,74.4)
+    {\mnac@labelfont\MakeUppercase{#2}};
+  \mnac@footer
+}
+
+% ==============================================================
+% § 6. \tituloum（表紙）
+% ==============================================================
+%
+% \tituloum{main title}{author}{series/category}{subtitle}{date / edition}
+%   出力されるページ（従来と同じ 2 ページ）：
+%     (1) 表紙
+%     (2) 表紙の裏 … 白背景．下部中央にシリーズ名だけを小さく置く．
+%   その後，ページ番号を 1 に戻す．
+
+% 表紙の裏・裏表紙の裏にシリーズ名を置くかどうか（mathnote_cmyk.sty と共通のスイッチ）．
+% 製本用に完全な白紙にしたい場合は \MathNoteVersoLabelfalse を宣言する．
+\@ifundefined{ifMathNoteVersoLabel}
+  {\newif\ifMathNoteVersoLabel \MathNoteVersoLabeltrue}{}
+
+\newcommand{\mnac@tituloum}[5]{%
+  \begin{titlepage}%
+    \thispagestyle{empty}%
+    \mnac@fullpage[{\mnac@preparetitle{#1}{#4}}]%
+      {\mnac@frontart \mnac@fronttext{#1}{#2}{#3}{#4}{#5}}%
+    \null
+  \end{titlepage}%
+  % シリーズ名を保存し，裏表紙側（\MathNoteBackCover）でも再利用する
+  \gdef\MathNoteCoverSeries{\mnac@series{#3}}%
+  % ---- 表紙の裏（verso） ----
+  \begingroup
+    \thispagestyle{empty}%
+    \null
+    \ifMathNoteVersoLabel
+      \vfill
+      \begin{center}
+        {\mnac@labelfont\color{mnacVerso}\MathNoteCoverSeries\par}%
+      \end{center}
+      \vspace{\mnac@s{2.2cm}}%
+    \fi
+    \clearpage
+  \endgroup
+  % 表紙 + 表紙裏を「前付け」として扱い，ページカウンタを 1 に戻す
+  \setcounter{page}{1}%
+}
+
+% ==============================================================
+% § 7. \MathNoteBackCover（裏表紙）
+% ==============================================================
+%
+% \MathNoteBackCover{title}{edition}
+%   出力されるページ（従来と同じ 3 ページ）：
+%     (1) 白の空ページ（\MathNoteBackCoverBlankfalse で省略できる）
+%     (2) 裏表紙の裏（見返し）… 白背景．上部中央にシリーズ名のみ．
+%     (3) 裏表紙
+%   スター付き（\MathNoteBackCover*）は，裏表紙が偶数ページに来るよう
+%   (1) の前に白の空ページをもう 1 枚挟む（冊子印刷用）．
+
+\@ifundefined{ifMathNoteBackCoverBlank}
+  {\newif\ifMathNoteBackCoverBlank \MathNoteBackCoverBlanktrue}{}
+\providecommand{\MathNoteCoverSeries}{MATHEMATICS NOTE}
+
+\NewDocumentCommand{\mnac@backcover}{s m m}{%
+  \clearpage
+  \pagestyle{empty}%
+  \IfBooleanT{#1}{%
+    \ifodd\value{page}\else
+      \thispagestyle{empty}\null\clearpage
+    \fi
+  }%
+  % (1) 本文と巻末ブロックの間に置く白の空ページ
+  \ifMathNoteBackCoverBlank
+    \thispagestyle{empty}\null\clearpage
+  \fi
+  \begingroup
+    % (2) 裏表紙の裏（見返し）
+    \thispagestyle{empty}%
+    \null
+    \ifMathNoteVersoLabel
+      \vspace{\mnac@s{2.2cm}}%
+      \begin{center}
+        {\mnac@labelfont\color{mnacVerso}\MathNoteCoverSeries\par}%
+      \end{center}
+      \vfill
+    \fi
+    \clearpage
+    % (3) 裏表紙
+    \thispagestyle{empty}%
+    \mnac@fullpage{\mnac@backart \mnac@backtext{#2}{#3}}%
+    \null
+    \clearpage
+  \endgroup
+}
+
+% ==============================================================
+% § 8. 差し替え
+% ==============================================================
+%
+% mathnote.sty の定義を上書きする．\begin{document} の時点で行うので，
+% mathnote.sty より先に読み込んでも後に読み込んでも結果は同じ．
+\AtBeginDocument{%
+  \let\tituloum\mnac@tituloum
+  \let\MathNoteBackCover\mnac@backcover
+}
+
+\makeatother
