@@ -1,0 +1,583 @@
+% mathnote_cover_foundations.sty
+% 「数学の基礎（basis_math）」専用の表紙・裏表紙デザイン（Orbit：回転しながら広がる楕円の族）
+%
+% 使い方（メインの .tex ファイル）:
+%   \documentclass{mathnote}
+%   \usepackage{mathnote}                     % 共通スタイル（全ノートで共有）
+%   \usepackage{mathnote_cover_foundations}   % ← このファイル（数学の基礎のみ）
+%
+% このファイルの役割:
+%   mathnote.sty の \tituloum と \MathNoteBackCover を，同じ書式のまま
+%   数学の基礎用のデザインに差し替える．本文側の記述は変更不要：
+%     \tituloum{タイトル}{著者}{シリーズ名}{サブタイトル}{日付}
+%     \MathNoteBackCover{タイトル}{版表記}      （* 付きも従来どおり）
+%
+%   ・読み込まなければ mathnote.sty の既定の表紙がそのまま使われる．
+%   ・mathnote.sty との読み込み順はどちらが先でもよい
+%     （差し替えは \begin{document} の時点で行う）．
+%   ・mathnote.sty の色・フォント命令には依存しない（このファイル単体で完結）．
+%   ・線型代数用の mathnote_cover_linear.sty，解析学用の mathnote_cover_analysis.sty と
+%     同じ仕組み・同じ文字組みで，絵（§ 3・§ 4）だけが異なる．
+%     1 つの文書で複数の表紙ファイルを読み込むことは想定していない．
+%
+% デザインの考え方:
+%   表紙   … 中心を共有する楕円を，少しずつ大きくしながら少しずつ回していく．
+%            線は楕円だけだが，重なりからねじれた曲面のような形が浮かび上がる．
+%            1 本だけマゼンタ，その上に白い点を 1 つ置く．
+%   裏表紙 … 同じ楕円の族を「回す前」の状態で置く（傾いた円盤のような同心の輪）．
+%            マゼンタの輪と白い点は表紙と同じものである．
+%
+%   描画はすべて不透明色（透明度は不使用）．線の減衰は，各線分をその場所の
+%   背景色に向けて混色することで表現している（Lua で計算）．
+%   用紙幅に比例して全体が拡大・縮小されるので，A4 以外（B5 等）でも使える．
+
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{mathnote_cover_foundations}[2026/12/02 Foundations cover: Orbit (front / back)]
+
+\RequirePackage{iftex}
+\RequireLuaTeX
+\RequirePackage{xcolor}
+\RequirePackage{tikz}
+\RequirePackage{luacode}
+
+\makeatletter
+
+% ==============================================================
+% § 1. 調整用パラメータ
+% ==============================================================
+
+% ---- 楕円の族 ----
+%   \MathNoteFoundationsCoverOrbit{本数}{1 本ごとの回転角（度）}{マゼンタにする楕円の番号}
+%   番号は内側から 0, 1, 2, ... と数える．回転角を小さくするとゆるやかにねじれ，
+%   大きくすると細かく巻く．裏表紙の輪の本数・マゼンタの番号もこれに従う．
+\newcommand{\MathNoteFoundationsCoverOrbit}[3]{%
+  \def\mnfc@orbN{#1}\def\mnfc@orbStep{#2}\def\mnfc@orbHi{#3}}
+\MathNoteFoundationsCoverOrbit{58}{3.3}{22}
+
+% ---- フッターの文字 ----
+\providecommand{\MathNoteCoverFooterLeft} {NAMACHAN}
+\providecommand{\MathNoteCoverFooterRight}{TYPESET WITH}   % 直後に \LaTeX ロゴが付く
+
+% ---- 色 ----
+%   下の 4 色は Lua 側の混色計算でも使うため，rgb の 3 つ組で持つ．
+\newcommand{\mnfc@rgbBlack}  {0.030,0.030,0.034}  % 地の黒（appleInk より深い）
+\newcommand{\mnfc@rgbGlow}   {0.118,0.112,0.128}  % スポットライトの中心
+\newcommand{\mnfc@rgbWhite}  {0.961,0.961,0.969}  % 線・タイトルの白（F5F5F7）
+\newcommand{\mnfc@rgbMagenta}{0.894,0.000,0.498}  % 差し色（E4007F）
+\definecolor{mnfcBlack}  {rgb}{\mnfc@rgbBlack}
+\definecolor{mnfcGlow}   {rgb}{\mnfc@rgbGlow}
+\definecolor{mnfcWhite}  {rgb}{\mnfc@rgbWhite}
+\definecolor{mnfcMagenta}{rgb}{\mnfc@rgbMagenta}
+\definecolor{mnfcSub}    {HTML}{C7C7CC}  % サブタイトル・日付
+\definecolor{mnfcMuted}  {HTML}{8E8E93}  % ラベル・フッター
+\definecolor{mnfcLine}   {HTML}{3A3A3C}  % フッター上の罫線
+\definecolor{mnfcVerso}  {gray}{0.52}    % 表紙裏（白ページ）のシリーズ名
+
+% ---- 印刷用（CMYK 文書）の色 ----
+%   mathnote_cmyk.sty と併用したとき（＝ B5・CMYK 版）は，上の rgb 値を機械的に
+%   CMYK へ変換するのではなく，印刷向けに決めた次の値を使う（\mnfc@fullpage で切り替え）．
+%   ・地の黒はリッチブラック（旧 B5 表紙の appleInkRich と同じ C60 M50 Y45 K100，
+%     インキ総量 255%）．rgb からの変換だと墨 1 色の K97% になり，ベタが浅く見える．
+%   ・スポットライトは同じ色相のまま墨と CMY を少し抜いた色．
+%   ・白は紙白（インキなし）．網点が乗らないので細い線・小さな文字の縁が鋭く出る．
+%   ・差し色はマゼンタ 1 色のベタ（E4007F は M100 の標準的な表示色）．
+%   ・灰色の文字・罫線は墨 1 色の網（版ずれで色がにじまない）．
+\newcommand{\mnfc@cmykBlack}  {0.60,0.50,0.45,1.00}
+\newcommand{\mnfc@cmykGlow}   {0.54,0.45,0.40,0.86}
+\newcommand{\mnfc@cmykWhite}  {0,0,0,0}
+\newcommand{\mnfc@cmykMagenta}{0,1,0,0}
+\newcommand{\mnfc@usecmyk}{%
+  \let\mnfc@rgbBlack\mnfc@cmykBlack
+  \let\mnfc@rgbGlow\mnfc@cmykGlow
+  \let\mnfc@rgbWhite\mnfc@cmykWhite
+  \let\mnfc@rgbMagenta\mnfc@cmykMagenta
+  \definecolor{mnfcBlack}  {cmyk}{\mnfc@cmykBlack}%
+  \definecolor{mnfcGlow}   {cmyk}{\mnfc@cmykGlow}%
+  \definecolor{mnfcWhite}  {cmyk}{\mnfc@cmykWhite}%
+  \definecolor{mnfcMagenta}{cmyk}{\mnfc@cmykMagenta}%
+  \definecolor{mnfcSub}    {cmyk}{0,0,0,0.22}% サブタイトル・日付
+  \definecolor{mnfcMuted}  {cmyk}{0,0,0,0.45}% ラベル・フッター
+  \definecolor{mnfcLine}   {cmyk}{0,0,0,0.78}% フッター上の罫線
+}
+
+% ==============================================================
+% § 2. 寸法とフォントの補助
+% ==============================================================
+%
+% 座標は「A4 実寸の mm」で書く（原点は用紙の左下）．
+%   \mnfc@u      … 座標 1 単位の実際の長さ（＝用紙幅 / 210）
+%   \mnfc@H      … 用紙の高さ（単位数．A4 なら 297）
+%   \mnfc@s{長さ} … A4 実寸の長さを，実際の用紙に合わせて換算する
+
+\newdimen\mnfc@u
+\newdimen\mnfc@refw \mnfc@refw=210mm
+\newbox\mnfc@box
+\newcommand*{\mnfc@s}[1]{\dimexpr(#1)*\paperwidth/\mnfc@refw\relax}
+
+% \mnfc@font{書体}{サイズ pt}{行送り pt}{字間}
+%   サイズと行送りは A4 実寸のポイント数で指定する（用紙に合わせて換算される）．
+%   行送りは本文の \linespread の影響を受けない．
+%   字間（LetterSpace）は fontspec があるときだけ効く．
+\newcommand*{\mnfc@font}[4]{%
+  \def\baselinestretch{1}%
+  #1\fontsize{\mnfc@s{#2pt}}{\mnfc@s{#3pt}}\selectfont
+  \ifdefined\addfontfeature \addfontfeature{LetterSpace=#4}\fi
+}
+\newcommand*{\mnfc@titlefont} {\mnfc@font{\sffamily\bfseries}{46}{52}{-1.5}}
+\newcommand*{\mnfc@subfont}   {\mnfc@font{\sffamily\mdseries}{13.5}{19.5}{0}}
+\newcommand*{\mnfc@labelfont} {\mnfc@font{\sffamily\bfseries}{8}{10}{14}}
+\newcommand*{\mnfc@tinyfont}  {\mnfc@font{\sffamily\mdseries}{7}{9}{12}}
+\newcommand*{\mnfc@authorfont}{\mnfc@font{\sffamily\bfseries}{14}{17}{0}}
+\newcommand*{\mnfc@datefont}  {\mnfc@font{\sffamily\mdseries}{11}{13}{0}}
+\newcommand*{\mnfc@backfont}  {\mnfc@font{\sffamily\bfseries}{20}{25}{-0.5}}
+
+% 高さ・深さを固定する支柱（タイトルに g や y があっても罫線の位置が動かない）
+\newcommand*{\mnfc@strut}[2]{\vrule width\z@ height\mnfc@s{#1}depth\mnfc@s{#2}\relax}
+
+% 表紙用の英語の日付（#5 に \today を書いたとき用．表紙の中でだけ有効）
+\newcommand{\mnfc@today}{%
+  \number\year\space
+  \ifcase\month\or
+    January\or February\or March\or April\or May\or June\or
+    July\or August\or September\or October\or November\or December\fi
+  \space\number\day
+}
+
+\tikzset{mnfc text/.style={inner sep=0pt, outer sep=0pt}}
+
+% \mnfc@fullpage[準備]{TikZ の中身}
+%   用紙全面の絵を組み，「次に出力されるページ」の最前面に置く．
+%   版面（geometry）にも \pagecolor にも依存せず，1 回のコンパイルで位置が決まる．
+%   絵は用紙の外側 3mm まで塗ってある（縁に白い筋が出ない）．
+\newcommand{\mnfc@fullpage}[2][]{%
+  \begingroup
+    % mathnote_cmyk.sty（B5 版）は全 tikzpicture に scale=\mnpt を自動で掛けるが，
+    % この絵は用紙幅から自前で換算済みなので，二重に縮まないよう抑止する．
+    % （mathnote.sty 側など，スイッチが無い場合は何もしない）
+    \csname mn@scalepicfalse\endcsname
+    \mnfc@u=\dimexpr\paperwidth/210\relax
+    \pgfmathsetmacro\mnfc@H{\paperheight/\mnfc@u}%
+    \let\today\mnfc@today
+    % 文書が CMYK（mathnote_cmyk.sty：\selectcolormodel{cmyk}）のときは，
+    % 印刷用の CMYK 配色（§1）に切り替え，Lua が直接書く線・点も CMYK で出す．
+    \colorlet{mnfcProbe}{mnfcBlack}%
+    \extractcolorspecs{mnfcProbe}{\mnfc@model}{\mnfc@spec}%
+    \ifnum\directlua{tex.sprint("\mnfc@model" == "cmyk" and 1 or 0)}=1
+      \mnfc@usecmyk \directlua{mnfc.cmyk = true}%
+    \else
+      \directlua{mnfc.cmyk = false}%
+    \fi
+    #1% 絵を組む前の準備（タイトルの高さの計測など）
+    \global\setbox\mnfc@box\hbox{%
+      \begin{tikzpicture}[x=\mnfc@u, y=\mnfc@u]
+        \path[use as bounding box] (0,0) rectangle (210,\mnfc@H);
+        \clip (-3,-3) rectangle (213,\mnfc@H+3);
+        \fill[mnfcBlack] (-3,-3) rectangle (213,\mnfc@H+3);
+        #2
+      \end{tikzpicture}}%
+  \endgroup
+  \AddToHookNext{shipout/foreground}{\put(0pt,-\paperheight){\copy\mnfc@box}}%
+}
+
+% ==============================================================
+% § 3. 図の描画（Lua）
+% ==============================================================
+%
+% 楕円は PDF の描画命令として直接書き出す
+% （数万本の線分を TikZ に解釈させると遅いため）．
+%
+%   線の色 ＝ その場所の背景色（スポットライト込み）と，白またはマゼンタを，
+%            明るさの比で混ぜた色．
+%   透明度を使わずに「消えていく線」を作るための計算である．
+
+\begin{luacode*}
+mnfc = mnfc or {}
+
+local PT2BP = 72 / 72.27
+
+local function mix(a, b, t)
+  local c = {}
+  for i = 1, #a do c[i] = a[i] + (b[i] - a[i]) * t end
+  return c
+end
+
+local function smooth(x, lo, hi)
+  if x <= lo then return 0 end
+  if x >= hi then return 1 end
+  local t = (x - lo) / (hi - lo)
+  return t * t * (3 - 2 * t)
+end
+
+-- 8 bit に量子化（同じ色が続く線分を 1 本のパスにまとめるため）
+local function q8(c)
+  local key, s = 0, {}
+  for i = 1, #c do
+    local v = c[i]
+    if v < 0 then v = 0 elseif v > 1 then v = 1 end
+    v = math.floor(v * 255 + 0.5)
+    key = key * 256 + v
+    s[i] = string.format("%.4f", v / 255)
+  end
+  return key, table.concat(s, " ")
+end
+
+-- 色の演算子（線 / 塗り）．色は 3 成分（RGB）または 4 成分（CMYK）で渡される．
+-- CMYK 文書では TeX 側が CMYK の 4 つ組を渡し，DeviceCMYK で書き出す．
+local function opS() return mnfc.cmyk and " K" or " RG" end
+local function opF() return mnfc.cmyk and " k" or " rg" end
+
+-- 描画先．座標は「A4 実寸の mm」（原点は用紙の左下），線幅は A4 実寸の pt．
+local function canvas(o)
+  local C = {}
+  local ub = o.unit * PT2BP            -- 座標 1 単位（bp）
+  local sc = o.unit / 2.845275591      -- A4 に対する縮尺（線幅に掛ける）
+  local W, H = 210, o.H
+  local buf, n = {}, 0
+  local function put(s) n = n + 1; buf[n] = s end
+  local function xy(x, y) return string.format("%.2f %.2f", x * ub, y * ub) end
+  C.W, C.H = W, H
+
+  local black = o.black
+  local g = o.glow                     -- {cx, cy, 半径, 色の成分…}
+  local glowc = { g[4], g[5], g[6], g[7] }
+  -- TikZ の \shade[inner color, outer color] circle と同じ式（中心から縁へ線形）
+  function C.bg(x, y)
+    local d = math.sqrt((x - g[1]) ^ 2 + (y - g[2]) ^ 2) / g[3]
+    if d > 1 then d = 1 end
+    return mix(glowc, black, d)
+  end
+
+  -- 折れ線．pt(t) が点を返し，inten(x, y) が明るさ（0.012 未満は描かない）を返す
+  function C.path(pt, t0, t1, steps, base, inten, width)
+    put(string.format("%.3f w", width * sc * PT2BP))
+    local cur, open = nil, false
+    local px, py = pt(t0)
+    for k = 1, steps do
+      local qx, qy = pt(t0 + (t1 - t0) * k / steps)
+      local mx, my = (px + qx) / 2, (py + qy) / 2
+      local key, str = nil, nil
+      if mx >= -3 and mx <= W + 3 and my >= -3 and my <= H + 3 then
+        local i = inten(mx, my)
+        if i >= 0.012 then key, str = q8(mix(C.bg(mx, my), base, i)) end
+      end
+      if key ~= cur then
+        if open then put("S"); open = false end
+        if key then put(str .. opS()); put(xy(px, py) .. " m"); open = true end
+        cur = key
+      end
+      if key then put(xy(qx, qy) .. " l") end
+      px, py = qx, qy
+    end
+    if open then put("S") end
+  end
+
+  function C.dot(x, y, r, c)
+    local _, str = q8(c)
+    local k = 0.5522847498 * r
+    put(str .. opF())
+    put(xy(x + r, y) .. " m")
+    put(xy(x + r, y + k) .. " " .. xy(x + k, y + r) .. " " .. xy(x, y + r) .. " c")
+    put(xy(x - k, y + r) .. " " .. xy(x - r, y + k) .. " " .. xy(x - r, y) .. " c")
+    put(xy(x - r, y - k) .. " " .. xy(x - k, y - r) .. " " .. xy(x, y - r) .. " c")
+    put(xy(x + k, y - r) .. " " .. xy(x + r, y - k) .. " " .. xy(x + r, y) .. " c")
+    put("f")
+  end
+
+  -- PDF の描画命令として，いまの位置（＝ TikZ の原点）に置く
+  function C.flush()
+    local lit = node.new("whatsit", "pdf_literal")
+    lit.mode = 0
+    lit.data = "q 0 J 1 j\n" .. table.concat(buf, "\n") .. "\nQ"
+    node.write(lit)
+  end
+  return C
+end
+
+-- k 番目の楕円．長半径 a，短半径 b = a × (0.30 + 0.10 sin 0.11k)．
+--   size  … 全体の拡大率（表紙 1，裏表紙は小さめ）
+--   angle … 回転角（度）を返す関数
+local function ellipse(cx, cy, k, size, angle)
+  local a = (9.0 + 2.25 * k) * size
+  local b = a * (0.30 + 0.10 * math.sin(k * 0.11))
+  local th = math.rad(angle(k))
+  local ct, st = math.cos(th), math.sin(th)
+  return function(t)
+    local x, y = a * math.cos(t), b * math.sin(t)
+    return cx + x * ct - y * st, cy + x * st + y * ct
+  end
+end
+
+-- 白い点（黒の縁取りつき）
+local function point(C, o, x, y)
+  C.dot(x, y, 1.55, o.black)
+  C.dot(x, y, 1.05, o.white)
+end
+
+-- --------------------------------------------------------------
+-- 表紙：回転しながら広がる楕円
+--   中心 (cx, cy)．k 番目の楕円を 24° + step × k だけ回す．
+--   内側ほど明るく，外側ほど暗い．下端（タイトル側）へ向かって消える．
+-- --------------------------------------------------------------
+function mnfc.front(o)
+  local C = canvas(o)
+  local white, magenta = o.white, o.magenta
+  local cx, cy, oy = o.cx, o.cy, o.oy
+  local N, hi = o.n, o.hi
+  local function angle(k) return 24 + o.step * k end
+  for k = N, 0, -1 do
+    local peak, base, width = 0.06 + 0.62 * (1 - k / N) ^ 1.5, white, 0.4
+    if k == hi then peak, base, width = 0.95, magenta, 0.8 end
+    C.path(ellipse(cx, cy, k, 1, angle), 0, 2 * math.pi, 360, base, function(x, y)
+      local d = math.sqrt((x - cx) ^ 2 + (y - cy) ^ 2)
+      return peak * smooth(y, oy - 16, oy + 22) * (1 - 0.55 * smooth(d, 60, 150))
+    end, width)
+  end
+  if hi >= 0 and hi <= N then
+    local px, py = ellipse(cx, cy, hi, 1, angle)(2 * math.pi * 262 / 360)
+    point(C, o, px, py)
+  end
+  C.dot(cx, cy, 0.7, white)
+  C.flush()
+end
+
+-- --------------------------------------------------------------
+-- 裏表紙：回す前の楕円（同心の輪）
+--   表紙と同じ楕円を，回転角を一定（tilt）にして小さく置く．
+-- --------------------------------------------------------------
+function mnfc.back(o)
+  local C = canvas(o)
+  local white, magenta = o.white, o.magenta
+  local cx, cy = o.cx, o.cy
+  local N, hi = o.n, o.hi
+  local size = o.rmax / (9.0 + 2.25 * N)
+  local function angle(k) return o.tilt end
+  for k = N, 0, -1 do
+    local peak, base, width = 0.10 + 0.52 * (1 - k / N) ^ 1.3, white, 0.4
+    if k == hi then peak, base, width = 0.95, magenta, 0.8 end
+    C.path(ellipse(cx, cy, k, size, angle), 0, 2 * math.pi, 240, base,
+           function(x, y) return peak end, width)
+  end
+  if hi >= 0 and hi <= N then
+    local px, py = ellipse(cx, cy, hi, size, angle)(2 * math.pi * 262 / 360)
+    point(C, o, px, py)
+  end
+  C.dot(cx, cy, 0.7, white)
+  C.flush()
+end
+\end{luacode*}
+
+% ==============================================================
+% § 4. 絵（表紙・裏表紙）
+% ==============================================================
+
+% ---- 表紙：回転しながら広がる楕円 ----
+%   高さの基準 \mnfc@oy はタイトルの高さから決まる（§ 5 の \mnfc@preparetitle）．
+%   楕円の中心は用紙の中央よりやや右（x = 129）に置き，右端で裁ち落とす．
+\newcommand{\mnfc@frontart}{%
+  \shade[inner color=mnfcGlow, outer color=mnfcBlack] (129,\mnfc@oy+71) circle[radius=150];
+  \directlua{mnfc.front{
+    unit = \strip@pt\mnfc@u, H = \mnfc@H,
+    black = {\mnfc@rgbBlack}, white = {\mnfc@rgbWhite}, magenta = {\mnfc@rgbMagenta},
+    glow = {129, \mnfc@oy+71, 150, \mnfc@rgbGlow},
+    cx = 129, cy = \mnfc@oy+71, oy = \mnfc@oy,
+    n = \mnfc@orbN, step = \mnfc@orbStep, hi = \mnfc@orbHi
+  }}%
+}
+
+% ---- 裏表紙：回す前の楕円 ----
+\newcommand{\mnfc@backart}{%
+  \shade[inner color=mnfcGlow, outer color=mnfcBlack] (105,190) circle[radius=150];
+  \directlua{mnfc.back{
+    unit = \strip@pt\mnfc@u, H = \mnfc@H,
+    black = {\mnfc@rgbBlack}, white = {\mnfc@rgbWhite}, magenta = {\mnfc@rgbMagenta},
+    glow = {105, 190, 150, \mnfc@rgbGlow},
+    cx = 105, cy = 190, rmax = 80, tilt = -14,
+    n = \mnfc@orbN, hi = \mnfc@orbHi
+  }}%
+}
+
+% ==============================================================
+% § 5. 文字（表紙・裏表紙）
+% ==============================================================
+
+% シリーズ名（#1 が空なら MATHEMATICS NOTE）
+\newcommand{\mnfc@series}[1]{%
+  \if\relax\detokenize{#1}\relax MATHEMATICS NOTE\else\MakeUppercase{#1}\fi}
+
+% 最下部のフッター（表紙・裏表紙で共通）
+\newcommand{\mnfc@footer}{%
+  \fill[mnfcLine] (24,27.0) rectangle (186,27.16);
+  \node[mnfc text, anchor=base west, text=mnfcMuted] at (24,20.6)
+    {\mnfc@tinyfont\MathNoteCoverFooterLeft};
+  \node[mnfc text, anchor=base east, text=mnfcMuted] at (186,20.6)
+    {\mnfc@tinyfont\MathNoteCoverFooterRight
+     \hspace{0.45em}{\mnfc@font{\sffamily\mdseries}{7}{9}{0}\LaTeX}};
+}
+
+% ---- タイトルのかたまり（タイトル → 短い罫線 → サブタイトル） ----
+%   #1 タイトル  #2 サブタイトル（空なら罫線まで）
+%   基準線は最下行（サブタイトルがなければ罫線の下端）．
+\newbox\mnfc@tbox
+\newcommand{\mnfc@titleblock}[2]{%
+  \vbox{%
+    \hsize=\mnfc@s{142mm}\relax
+    \parindent\z@ \parskip\z@skip \raggedright
+    \hyphenpenalty=\@M \exhyphenpenalty=\@M
+    {\mnfc@titlefont\color{mnfcWhite}%
+     \leftskip=-\mnfc@s{0.9mm}\relax
+     \mnfc@strut{11.5mm}{3.2mm}#1\mnfc@strut{11.5mm}{3.2mm}\par}%
+    \nointerlineskip\vskip\mnfc@s{10.78mm}\relax
+    \hbox{\color{mnfcWhite}\vrule width\mnfc@s{30mm}height\mnfc@s{0.42mm}\relax}%
+    \if\relax\detokenize{#2}\relax\else
+      \nointerlineskip\vskip\mnfc@s{9.8mm}\relax
+      {\mnfc@subfont\color{mnfcSub}\hsize=\mnfc@s{112mm}\relax
+       \mnfc@strut{4.8mm}{0mm}#2\par}%
+    \fi
+  }%
+}
+
+% タイトルのかたまりを先に組んで高さを測り，絵の高さの基準を決める．
+%   \mnfc@oy … タイトル上端の 15.5 上．楕円の中心はここから 71 上に置く．
+%   1 行のタイトル＋ 2 行のサブタイトルで 128 になる．
+%   タイトルが 2 行，3 行と増えると，そのぶん絵全体が上へ移り，
+%   タイトルの背後には線が通らない．
+\newcommand{\mnfc@preparetitle}[2]{%
+  \setbox\mnfc@tbox\hbox{\mnfc@titleblock{#1}{#2}}%
+  \@tempdima=\ht\mnfc@tbox
+  \pgfmathsetmacro\mnfc@oy{65.1 + \@tempdima/\mnfc@u + 15.5}%
+}
+
+% ---- 表紙の文字 ----
+%   #1 タイトル  #2 著者  #3 シリーズ名  #4 サブタイトル  #5 日付
+%   タイトルのかたまり（\mnfc@preparetitle で組んだもの）は下端を固定して
+%   上へ伸びる．タイトルが 2 行になっても，サブタイトルを省いても，
+%   著者欄との間隔は変わらない（従来の表紙と同じ挙動）．
+\newcommand{\mnfc@fronttext}[5]{%
+  \node[mnfc text, anchor=base west, text=mnfcMuted] at (24,\mnfc@H-33)
+    {\mnfc@labelfont\mnfc@series{#3}};
+  \node[mnfc text, anchor=base west] at (24,65.1) {\box\mnfc@tbox};
+  \node[mnfc text, anchor=base west, text=mnfcMuted] at (24,43.4)
+    {\mnfc@labelfont WRITTEN BY};
+  \node[mnfc text, anchor=base west, text=mnfcWhite] at (24,36.2)
+    {\mnfc@authorfont #2};
+  \if\relax\detokenize{#5}\relax\else
+    \node[mnfc text, anchor=base east, text=mnfcMuted] at (186,43.4)
+      {\mnfc@labelfont UPDATED};
+    \node[mnfc text, anchor=base east, text=mnfcSub] at (186,36.2)
+      {\mnfc@datefont #5};
+  \fi
+  \mnfc@footer
+}
+
+% ---- 裏表紙の文字 ----
+%   #1 タイトル  #2 版表記
+\newcommand{\mnfc@backtext}[2]{%
+  \fill[mnfcWhite] (94,95.8) rectangle (116,96.22);
+  \node[mnfc text, anchor=base, text=mnfcWhite] at (105,82.6)
+    {\mnfc@backfont #1};
+  \node[mnfc text, anchor=base, text=mnfcMuted] at (105,74.4)
+    {\mnfc@labelfont\MakeUppercase{#2}};
+  \mnfc@footer
+}
+
+% ==============================================================
+% § 6. \tituloum（表紙）
+% ==============================================================
+%
+% \tituloum{main title}{author}{series/category}{subtitle}{date / edition}
+%   出力されるページ（従来と同じ 2 ページ）：
+%     (1) 表紙
+%     (2) 表紙の裏 … 白背景．下部中央にシリーズ名だけを小さく置く．
+%   その後，ページ番号を 1 に戻す．
+
+% 表紙の裏・裏表紙の裏にシリーズ名を置くかどうか（mathnote_cmyk.sty と共通のスイッチ）．
+% 製本用に完全な白紙にしたい場合は \MathNoteVersoLabelfalse を宣言する．
+\@ifundefined{ifMathNoteVersoLabel}
+  {\newif\ifMathNoteVersoLabel \MathNoteVersoLabeltrue}{}
+
+\newcommand{\mnfc@tituloum}[5]{%
+  \begin{titlepage}%
+    \thispagestyle{empty}%
+    \mnfc@fullpage[{\mnfc@preparetitle{#1}{#4}}]%
+      {\mnfc@frontart \mnfc@fronttext{#1}{#2}{#3}{#4}{#5}}%
+    \null
+  \end{titlepage}%
+  % シリーズ名を保存し，裏表紙側（\MathNoteBackCover）でも再利用する
+  \gdef\MathNoteCoverSeries{\mnfc@series{#3}}%
+  % ---- 表紙の裏（verso） ----
+  \begingroup
+    \thispagestyle{empty}%
+    \null
+    \ifMathNoteVersoLabel
+      \vfill
+      \begin{center}
+        {\mnfc@labelfont\color{mnfcVerso}\MathNoteCoverSeries\par}%
+      \end{center}
+      \vspace{\mnfc@s{2.2cm}}%
+    \fi
+    \clearpage
+  \endgroup
+  % 表紙 + 表紙裏を「前付け」として扱い，ページカウンタを 1 に戻す
+  \setcounter{page}{1}%
+}
+
+% ==============================================================
+% § 7. \MathNoteBackCover（裏表紙）
+% ==============================================================
+%
+% \MathNoteBackCover{title}{edition}
+%   出力されるページ（従来と同じ 3 ページ）：
+%     (1) 白の空ページ（\MathNoteBackCoverBlankfalse で省略できる）
+%     (2) 裏表紙の裏（見返し）… 白背景．上部中央にシリーズ名のみ．
+%     (3) 裏表紙
+%   スター付き（\MathNoteBackCover*）は，裏表紙が偶数ページに来るよう
+%   (1) の前に白の空ページをもう 1 枚挟む（冊子印刷用）．
+
+\@ifundefined{ifMathNoteBackCoverBlank}
+  {\newif\ifMathNoteBackCoverBlank \MathNoteBackCoverBlanktrue}{}
+\providecommand{\MathNoteCoverSeries}{MATHEMATICS NOTE}
+
+\NewDocumentCommand{\mnfc@backcover}{s m m}{%
+  \clearpage
+  \pagestyle{empty}%
+  \IfBooleanT{#1}{%
+    \ifodd\value{page}\else
+      \thispagestyle{empty}\null\clearpage
+    \fi
+  }%
+  % (1) 本文と巻末ブロックの間に置く白の空ページ
+  \ifMathNoteBackCoverBlank
+    \thispagestyle{empty}\null\clearpage
+  \fi
+  \begingroup
+    % (2) 裏表紙の裏（見返し）
+    \thispagestyle{empty}%
+    \null
+    \ifMathNoteVersoLabel
+      \vspace{\mnfc@s{2.2cm}}%
+      \begin{center}
+        {\mnfc@labelfont\color{mnfcVerso}\MathNoteCoverSeries\par}%
+      \end{center}
+      \vfill
+    \fi
+    \clearpage
+    % (3) 裏表紙
+    \thispagestyle{empty}%
+    \mnfc@fullpage{\mnfc@backart \mnfc@backtext{#2}{#3}}%
+    \null
+    \clearpage
+  \endgroup
+}
+
+% ==============================================================
+% § 8. 差し替え
+% ==============================================================
+%
+% mathnote.sty の定義を上書きする．\begin{document} の時点で行うので，
+% mathnote.sty より先に読み込んでも後に読み込んでも結果は同じ．
+\AtBeginDocument{%
+  \let\tituloum\mnfc@tituloum
+  \let\MathNoteBackCover\mnfc@backcover
+}
+
+\makeatother
